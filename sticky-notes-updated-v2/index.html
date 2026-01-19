@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sticky Notes – Pure HTML/CSS/JS</title>
+  <style>
+    :root{
+      --bg:#f1e9da;
+      --note:#F8ECA4; /* matches var(--fill-0, #F8ECA4) */
+      --text:#2c2c2c;
+      --muted:#565454;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      background:var(--bg);
+      font-family: "Geist Mono", monospace;
+    }
+    .app{
+      position:relative;
+      width:100%;
+      height:100vh;
+      overflow:hidden;
+    }
+    .note{
+      position:absolute;
+      width:559.5px;
+      height:564px;
+      user-select:none;
+      transition:transform 75ms ease;
+      cursor:grab;
+    }
+    .note.dragging{
+      cursor:grabbing;
+      transform:scale(1.02);
+      z-index:9999;
+      transition:none;
+    }
+    .note.editing{ cursor:text; }
+
+    /* content area overlays the svg */
+    .note-content{
+      position:absolute;
+      inset:0;
+      padding:32px;
+      display:flex;
+      flex-direction:column;
+      pointer-events:none; /* so drag can start anywhere unless we opt-in */
+    }
+    .note-body{
+      pointer-events:auto; /* enable interactions */
+      width:100%;
+      height:100%;
+      display:flex;
+      flex-direction:column;
+    }
+
+    .note-text,
+    .note-editor{
+      font-family: "Geist Mono", monospace;
+      width:100%;
+      height:100%;
+      background:transparent;
+      border:none;
+      outline:none;
+      resize:none;
+      white-space:pre-wrap;
+      color:var(--text);
+      font-size:18px;
+      line-height:1.6;
+      font-weight:400;
+    }
+
+    .note-text::before{
+      content: attr(data-placeholder);
+      color:#999;
+      display: inline;
+      /* only show when empty — handled in JS by toggling data-placeholder */
+    }
+
+    .note-editor[contenteditable="true"]{
+      -webkit-user-select:text;
+      user-select:text;
+    }
+    .note-editor[contenteditable="true"]:empty::before{
+      content: attr(data-placeholder);
+      color:#999;
+    }
+
+    .strike{ text-decoration: line-through; }
+
+    /* Delete button */
+    .note .delete{
+      position:absolute;
+      top:8px;
+      right:8px;
+      padding:4px;
+      color:var(--text);
+      opacity:0;
+      transition:opacity 200ms ease;
+      pointer-events:auto;
+      background:transparent;
+      border:none;
+      cursor:pointer;
+    }
+    .note:hover .delete{ opacity:1; }
+    .delete:hover{ opacity:0.8; }
+
+    /* Add button */
+    .add-wrap{
+      position:fixed;
+      left:50%;
+      bottom:32px;
+      transform:translateX(-50%);
+      z-index:40;
+    }
+    .add-btn{
+      font-family: "Geist Mono", monospace;
+
+      background:none;
+      border:none;
+      padding:0;
+      margin:0;
+      cursor:pointer;
+      color:var(--muted);
+      font-size:24px;
+      font-weight:400;
+      text-decoration:underline;
+      text-underline-position:from-font;
+      letter-spacing:-0.24px;
+      transition:color 200ms ease;
+    }
+    .add-btn:hover{ color:#333; }
+
+    /* Prevent text selection while dragging across the page */
+    .noselect, .noselect *{
+      -webkit-user-select:none;
+      -moz-user-select:none;
+      -ms-user-select:none;
+      user-select:none;
+    }
+  </style>
+
+  <!-- Google Fonts: Geist Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@100..900&display=swap" rel="stylesheet">
+
+</head>
+<body>
+  <div id="app" class="app" data-name="Desktop - 1"></div>
+
+  <div class="add-wrap">
+    <button id="addBtn" class="add-btn">ADD NEW ITEM</button>
+  </div>
+
+  <template id="note-template">
+    <div class="note" role="group" aria-label="Sticky note">
+      <!-- SVG background (drop shadow filter preserved) -->
+      <div class="svg-wrap" style="position:absolute; inset:-1.84% -1.86% -3.26% -3.29%;">
+        <svg class="svg" fill="none" preserveAspectRatio="none" viewBox="0 0 589 594" width="100%" height="100%">
+          <g filter="url(#filter0_d_1_24)">
+            <!-- If you have the exact path, paste into NOTE_SVG_PATH below. -->
+            <path id="note-shape" fill="var(--note)"></path>
+          </g>
+          <defs>
+            <filter id="filter0_d_1_24" x="0.6" y="0.6" width="588.3" height="592.8"
+                    filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+              <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+              <feColorMatrix in="SourceAlpha" type="matrix"
+                values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+              <feOffset dx="-4" dy="4"/>
+              <feGaussianBlur stdDeviation="7.2"/>
+              <feComposite in2="hardAlpha" operator="out"/>
+              <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.1 0"/>
+              <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_1_24"/>
+              <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_1_24" result="shape"/>
+            </filter>
+          </defs>
+        </svg>
+      </div>
+
+      <!-- Content area -->
+      <div class="note-content">
+        <div class="note-body">
+          <div class="note-text" data-placeholder="Double-click to edit note..."></div>
+          <div class="note-editor" contenteditable="true" spellcheck="false" data-placeholder="Double-click to edit note..." style="display:none"></div>
+          <button class="delete" title="Delete">
+            <!-- Lucide 'X' icon inline -->
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <script>
+    (function(){
+      const app = document.getElementById('app');
+      const addBtn = document.getElementById('addBtn');
+      const tpl = document.getElementById('note-template');
+
+      // IMPORTANT: paste your exact path data from svgPaths.p34cd2380 here
+      const NOTE_SVG_PATH = ""; // e.g., "M10,10 ... Z"
+      // Fallback if path is missing — rounded rectangle approximating the original
+      const FALLBACK_PATH = "M0 0H589V594H0Z";
+
+      /** @type {Array<{id:string, x:number, y:number, text:string}>} */
+      let notes = [];
+
+      function escapeHTML(s){
+        return String(s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/\"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function looksLikeOurHTML(s){
+        return /<(br\s*\/?>|span\b|s\b|strike\b)/i.test(s);
+      }
+
+      function normalizeStoredContentToHTML(value){
+        if (typeof value !== 'string' || !value.length) return '';
+        // Backward compatible: previously we stored plain text. Now we store safe HTML.
+        if (looksLikeOurHTML(value)) return value;
+        return escapeHTML(value).replace(/\n/g, '<br>');
+      }
+
+      function sanitizeNoteHTML(raw){
+        const tpl = document.createElement('template');
+        tpl.innerHTML = raw || '';
+        const out = document.createElement('div');
+
+        function appendChildren(srcParent, destParent){
+          for (const node of Array.from(srcParent.childNodes)){
+            if (node.nodeType === Node.TEXT_NODE){
+              destParent.appendChild(document.createTextNode(node.nodeValue));
+              continue;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) continue;
+
+            const tag = node.tagName.toLowerCase();
+
+            if (tag === 'br'){
+              destParent.appendChild(document.createElement('br'));
+              continue;
+            }
+
+            if (tag === 's' || tag === 'strike'){
+              const span = document.createElement('span');
+              span.className = 'strike';
+              appendChildren(node, span);
+              destParent.appendChild(span);
+              continue;
+            }
+
+            if (tag === 'span'){
+              const style = (node.getAttribute('style') || '');
+              const hasStrike = node.classList.contains('strike') || /line-through/i.test(style);
+              if (hasStrike){
+                const span = document.createElement('span');
+                span.className = 'strike';
+                appendChildren(node, span);
+                destParent.appendChild(span);
+              } else {
+                // unwrap unknown span styling
+                appendChildren(node, destParent);
+              }
+              continue;
+            }
+
+            // contenteditable often inserts <div> or <p> for new lines
+            if (tag === 'div' || tag === 'p'){
+              appendChildren(node, destParent);
+              destParent.appendChild(document.createElement('br'));
+              continue;
+            }
+
+            // unwrap everything else
+            appendChildren(node, destParent);
+          }
+        }
+
+        appendChildren(tpl.content, out);
+
+        // Trim trailing <br>
+        while(out.lastChild && out.lastChild.nodeName === 'BR') out.removeChild(out.lastChild);
+
+        return out.innerHTML;
+      }
+
+      function isEmptyHTML(html){
+        if (!html) return true;
+        const tmp = document.createElement('div');
+        tmp.innerHTML = html;
+        // remove strike spans but keep text
+        const text = (tmp.textContent || '').replace(/\u00A0/g, ' ').trim();
+        return text.length === 0;
+      }
+
+      function setDisplayHTML(textDiv, html){
+        const clean = sanitizeNoteHTML(normalizeStoredContentToHTML(html));
+        textDiv.dataset.value = clean;
+
+        if (!isEmptyHTML(clean)){
+          textDiv.innerHTML = clean;
+          textDiv.removeAttribute('data-placeholder');
+        }else{
+          textDiv.innerHTML = '';
+          textDiv.setAttribute('data-placeholder', 'Double-click to edit note...');
+        }
+      }
+
+      function getCurrentHTML(textDiv){
+        return textDiv.dataset.value || '';
+      }
+
+      function normalizeEditorMarkup(editor){
+        // Convert <s>/<strike> to <span class="strike">
+        const strikeNodes = editor.querySelectorAll('s, strike');
+        strikeNodes.forEach((el)=>{
+          const span = document.createElement('span');
+          span.className = 'strike';
+          while(el.firstChild) span.appendChild(el.firstChild);
+          el.replaceWith(span);
+        });
+
+        // Convert inline style "line-through" to class
+        const styledSpans = editor.querySelectorAll('span[style]');
+        styledSpans.forEach((sp)=>{
+          const style = sp.getAttribute('style') || '';
+          if (/line-through/i.test(style)){
+            sp.classList.add('strike');
+          }
+          sp.removeAttribute('style');
+        });
+      }
+
+      function selectAllContent(el){
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      function createNote(id, x, y, text){
+        const node = tpl.content.firstElementChild.cloneNode(true);
+        node.dataset.id = id;
+        node.style.left = x + 'px';
+        node.style.top  = y + 'px';
+
+        const pathEl = node.querySelector('#note-shape');
+        pathEl.setAttribute('d', NOTE_SVG_PATH || FALLBACK_PATH);
+
+        const textDiv = node.querySelector('.note-text');
+        const editor = node.querySelector('.note-editor');
+        const delBtn = node.querySelector('.delete');
+
+        // Initialize text
+        setDisplayHTML(textDiv, text);
+
+        let isDragging = false;
+        let isEditing = false;
+        let dragStart = {x:0, y:0};
+        let basePos   = {x, y};
+        let savedBeforeEdit = normalizeStoredContentToHTML(text);
+
+        // Double-click to edit
+        node.addEventListener('dblclick', (e)=>{
+          if(isDragging) return;
+          enterEdit();
+        });
+
+        // Start drag (ignore when editing)
+        node.addEventListener('mousedown', (e)=>{
+          if(isEditing) return;
+          e.preventDefault();
+          isDragging = true;
+          node.classList.add('dragging', 'noselect');
+          dragStart = { x: e.clientX, y: e.clientY };
+          const rect = node.getBoundingClientRect();
+          basePos = { x: rect.left, y: rect.top };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp, { once:true });
+        });
+
+        function onMove(e){
+          if(!isDragging) return;
+          const dx = e.clientX - dragStart.x;
+          const dy = e.clientY - dragStart.y;
+          node.style.left = (basePos.x + dx) + 'px';
+          node.style.top  = (basePos.y + dy) + 'px';
+        }
+
+        function onUp(e){
+          if(!isDragging) return;
+          isDragging = false;
+          node.classList.remove('dragging', 'noselect');
+          window.removeEventListener('mousemove', onMove);
+          // Commit position
+          const rect = node.getBoundingClientRect();
+          updateNotePosition(id, rect.left, rect.top);
+        }
+
+        // Delete
+        delBtn.addEventListener('click', (e)=>{
+          e.stopPropagation();
+          deleteNote(id);
+        });
+
+        // Editing helpers
+        function enterEdit(){
+          isEditing = true;
+          node.classList.add('editing');
+          savedBeforeEdit = getCurrentHTML(textDiv);
+
+          textDiv.style.display = 'none';
+          editor.style.display = 'block';
+
+          editor.innerHTML = savedBeforeEdit;
+          normalizeEditorMarkup(editor);
+
+          editor.focus();
+          // Match old behavior: select all when entering edit
+          requestAnimationFrame(()=> selectAllContent(editor));
+        }
+
+        function exitEdit(save){
+          if(save){
+            normalizeEditorMarkup(editor);
+            const newHTML = sanitizeNoteHTML(editor.innerHTML);
+            updateNoteText(id, newHTML);
+            setDisplayHTML(textDiv, newHTML);
+          }else{
+            setDisplayHTML(textDiv, savedBeforeEdit);
+          }
+          isEditing = false;
+          node.classList.remove('editing');
+          editor.style.display = 'none';
+          textDiv.style.display = 'block';
+        }
+
+        editor.addEventListener('keydown', (e)=>{
+          // Ctrl/Cmd + U: toggle strikethrough on selected text (visual line-through, text not changed)
+          if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'u' || e.key === 'U')) {
+            e.preventDefault();
+            e.stopPropagation();
+
+            const sel = window.getSelection();
+            if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+            const range = sel.getRangeAt(0);
+            if (!editor.contains(range.commonAncestorContainer)) return;
+
+            // Use browser editing command, then normalize to our "strike" spans
+            document.execCommand('strikeThrough');
+            normalizeEditorMarkup(editor);
+            return;
+          }
+
+          if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){
+            e.preventDefault();
+            exitEdit(true); // Ctrl+Enter to save
+          }else if(e.key === 'Escape'){
+            e.preventDefault();
+            exitEdit(false); // Esc to cancel (revert)
+          }
+        });
+
+        // Save on blur (same as before)
+        editor.addEventListener('blur', ()=> exitEdit(true));
+
+        // Append to DOM
+        app.appendChild(node);
+      }
+
+      // State ops
+      function addNewNote(){
+        // persist after creating a new note
+        const id = String(Date.now());
+        const x = Math.random() * 400 + 100;
+        const y = Math.random() * 300 + 100;
+        const text = "";
+        notes.push({id, x, y, text});
+        saveToStorage();
+        createNote(id, x, y, text);
+      }
+      function updateNoteText(id, text){
+        // persist after text update
+        notes = notes.map(n => n.id===id ? ({...n, text}) : n);
+        saveToStorage();
+      }
+      function updateNotePosition(id, x, y){
+        // persist after move
+        notes = notes.map(n => n.id===id ? ({...n, x, y}) : n);
+        saveToStorage();
+      }
+      function deleteNote(id){
+        // persist after delete
+        notes = notes.filter(n => n.id!==id);
+        saveToStorage();
+        const el = app.querySelector('.note[data-id="'+id+'"]');
+        if(el) el.remove();
+      }
+
+      // Wire add button
+      addBtn.addEventListener('click', addNewNote);
+
+
+      // ---- Persistence (localStorage) ----
+      const LS_KEY = "sticky_notes_data_v1";
+      const LS_LAST_RESET = "sticky_notes_last_reset";
+
+      function todayKey() {
+        const d = new Date();
+        return d.toISOString().slice(0,10); // YYYY-MM-DD
+      }
+      function loadFromStorage(){
+        try {
+          const last = localStorage.getItem(LS_LAST_RESET);
+          const today = todayKey();
+          if (last !== today) {
+            localStorage.removeItem(LS_KEY);
+            localStorage.setItem(LS_LAST_RESET, today);
+          }
+          const raw = localStorage.getItem(LS_KEY);
+          if (!raw) return [];
+          const arr = JSON.parse(raw);
+          if (!Array.isArray(arr)) return [];
+          return arr;
+        } catch(e){
+          return [];
+        }
+      }
+      function saveToStorage(){
+        try {
+          localStorage.setItem(LS_KEY, JSON.stringify(notes));
+          localStorage.setItem(LS_LAST_RESET, todayKey());
+        } catch(e){ /* ignore */ }
+      }
+      function scheduleMidnightReset(){
+        const now = new Date();
+        const midnight = new Date(now);
+        midnight.setHours(24,0,0,0); // next midnight
+        const ms = midnight.getTime() - now.getTime();
+        setTimeout(()=>{
+          localStorage.removeItem(LS_KEY);
+          localStorage.setItem(LS_LAST_RESET, todayKey());
+          app.querySelectorAll('.note').forEach(n => n.remove());
+          notes = [];
+        }, ms + 100);
+      }
+      // Optional: create an initial note for demo
+      // addNewNote();
+
+      // ---- Boot: restore saved notes & schedule daily reset ----
+      notes = loadFromStorage();
+      if (Array.isArray(notes) && notes.length){
+        // Render saved notes
+        for (const n of notes){
+          // Defensive: ensure required props exist
+          const id = String(n.id ?? Date.now());
+          const x = Number.isFinite(n.x) ? n.x : 120;
+          const y = Number.isFinite(n.y) ? n.y : 120;
+          const text = typeof n.text === "string" ? n.text : "";
+          createNote(id, x, y, text);
+        }
+      }
+      scheduleMidnightReset();
+
+    })();
+  </script>
+</body>
+</html>
